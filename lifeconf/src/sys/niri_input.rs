@@ -13,10 +13,7 @@ const PREFIX: &str = "LIFEBRANCH";
 const NOTE: &str = "    // Managed by lifeconf (Settings). Settings it doesn't know are kept.";
 
 pub fn config_path() -> String {
-    let home = std::env::var("LIFECONF_HOME")
-        .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_else(|_| ".".into());
-    format!("{home}/.config/niri/local.kdl")
+    crate::paths::Paths::resolve().config("niri/local.kdl")
 }
 
 /// Parse the region's top-level nodes. Err names what we can't safely edit.

@@ -157,6 +157,10 @@ pub fn save(path: &str, n: &Night, run: Runner) -> Result<(), String> {
         std::fs::write(&p, to_args(n).join(" ")).map_err(|e| format!("{p}: {e}"))?;
     }
     niri_input::write(path, REGION, &nodes)?;
+    // Alongside, from the other session: its wlsunset isn't ours to restart.
+    if !crate::paths::Paths::resolve().live() {
+        return Ok(());
+    }
     // Live: the spawn line only runs at login, so restart it by hand.
     let _ = run("pkill", &["-x", "wlsunset"]);
     if n.on {

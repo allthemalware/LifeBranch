@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# lifebranch-session: start niri with LifeBranch's config, as a second login
+# session next to another niri setup (install.sh --alongside). The display
+# manager runs this from session/lifebranch.desktop; installed root-owned to
+# /usr/local/bin/lifebranch-session.
+#
+# niri-session imports this environment into the systemd user manager, so niri,
+# lifebar.service and anything D-Bus starts all see it:
+#   NIRI_CONFIG             which config niri loads (the alongside region of
+#                           local.kdl unsets it from systemd straight away)
+#   KITTY_CONFIG_DIRECTORY  LifeBranch's kitty.conf, layered over your own
+#   LIFEBRANCH_RICE         where lite-profile.sh finds that kitty's rice.conf
+#   LIFEBRANCH_SESSION      tells lifeconf it may restart this session's
+#                           processes (wallpaper, swayidle, night light)
+# When niri exits they are unset again, so the next login to the other niri
+# session can't inherit any of them.
+cfg="$HOME/.config/lifebranch"
+export NIRI_CONFIG="$cfg/niri/config.kdl"
+export KITTY_CONFIG_DIRECTORY="$cfg/kitty"
+export LIFEBRANCH_RICE="$cfg/kitty/rice.conf"
+export LIFEBRANCH_SESSION=1
+
+niri-session "$@"
+rc=$?
+systemctl --user unset-environment NIRI_CONFIG KITTY_CONFIG_DIRECTORY LIFEBRANCH_RICE LIFEBRANCH_SESSION
+exit $rc

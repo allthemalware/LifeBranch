@@ -25,7 +25,7 @@ jobs:
       - name: bash -n
         run: |
           shopt -s nullglob
-          for f in bootstrap.sh install.sh greeter-install.sh macbook/install.sh \
+          for f in bootstrap.sh install.sh greeter-install.sh macbook/install.sh session/lifebranch-session \
                    macbook/system/*.sh scripts/*.sh; do
             bash -n "$f" || { echo "::error file=$f::syntax error"; exit 1; }
           done
@@ -36,7 +36,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck -S warning -x \
-            bootstrap.sh install.sh greeter-install.sh macbook/install.sh scripts/*.sh
+            bootstrap.sh install.sh greeter-install.sh macbook/install.sh session/lifebranch-session scripts/*.sh
 
       # Every external command the code calls must be installed by the
       # installers, not just present on the dev machine.

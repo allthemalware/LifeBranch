@@ -81,3 +81,7 @@ animations {
 }
 // LIFECONF:END animations
 
+// LIFEBRANCH:BEGIN alongside
+// Empty unless LifeBranch runs as a second login session next to another niri
+// setup (install.sh --alongside), which fills this region in.
+// LIFEBRANCH:END alongside

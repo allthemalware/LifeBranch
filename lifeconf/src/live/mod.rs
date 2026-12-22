@@ -33,13 +33,21 @@ pub(crate) fn silent(cmd: &mut Command) -> bool {
 /// respawns (wallpaper reseed, swayidle restart); the colour pushes are cheap
 /// and idempotent, safe to spam on every TUI preview keystroke.
 pub fn apply_all(theme: &Theme, paths: &Paths, r: &mut Report, restart: bool) {
+    // Alongside, from the other session: these processes are that session's.
+    if !paths.live() {
+        r.notes.push("live: skipped outside the LifeBranch session (the files are written; it shows at next LifeBranch login)".into());
+        return;
+    }
     // Cheap, non-disruptive: instant colour re-theme. waybar is rate-limited
     // internally (each SIGUSR2 rebuilds its bars); `restart` marks the commit,
     // which always sends so the committed colours are never the throttled ones.
     waybar::reload(r, restart);
     kitty::reload(paths, r);
     lifenote::reload(r);
-    cursor::apply(theme, r);
+    // gsettings is one per user, not per session: alongside, the other setup's.
+    if !paths.alongside {
+        cursor::apply(theme, r);
+    }
 
     // Disruptive: only on an explicit apply/commit, not on live preview.
     if restart {

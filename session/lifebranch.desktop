@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=LifeBranch
+Comment=niri with the LifeBranch desktop, alongside your main niri setup
+Exec=/usr/local/bin/lifebranch-session
+Type=Application
+DesktopNames=niri

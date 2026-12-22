@@ -793,7 +793,7 @@ mod tests {
 
     fn model() -> Model {
         // Nothing here writes: only navigation/search, never preview/commit.
-        Model::new(Paths { home: "/nonexistent-lifeconf-test".into() }, Theme::default())
+        Model::new(Paths { home: "/nonexistent-lifeconf-test".into(), alongside: false }, Theme::default())
     }
 
     #[test]

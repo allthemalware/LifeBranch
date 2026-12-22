@@ -16,6 +16,27 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Alongside mode: LifeBranch as a second login session next to another niri
+# setup that already owns ~/.config/niri, kitty, fuzzel and waybar.
+#
+#     bash ~/LifeBranch/install.sh --alongside      (or LIFEBRANCH_ALONGSIDE=1)
+#
+# Everything that would collide goes under ~/.config/lifebranch instead, the
+# display manager gets a "LifeBranch" session (session/), and nothing that is
+# one per user rather than per session changes: GTK theme and cursor, default
+# apps, portals, environment.d, which bar starts at every login, the other
+# setup's packages. lifeconf sees the marker file and follows the same rules.
+ALONGSIDE=${LIFEBRANCH_ALONGSIDE:-0}
+for arg in "$@"; do
+  case $arg in
+    --alongside) ALONGSIDE=1 ;;
+    *) echo "!! unknown option '$arg' (the only one is --alongside)" >&2; exit 2 ;;
+  esac
+done
+# Where the niri and kitty configs are linked.
+CFG="$HOME/.config"
+(( ALONGSIDE )) && CFG="$HOME/.config/lifebranch"
+
 # A `set -e` exit prints nothing at all, which is how a failed install ends up
 # described as "it didn't appear to do anything". Name the line that stopped,
 # and point at bootstrap.sh's transcript when there is one.
@@ -67,6 +88,14 @@ bash "$REPO/scripts/ensure-yay.sh"
 # with why each package is there.
 # shellcheck source=scripts/packages.sh
 source "$REPO/scripts/packages.sh"
+if (( ALONGSIDE )); then
+  # The everyday apps (file manager, office suite, chat, keys) are the main
+  # setup's business; alongside installs the desktop and nothing more.
+  apps=" dolphin libreoffice-fresh element-desktop kleopatra "
+  keep=()
+  for p in "${PKGS[@]}"; do [[ $apps == *" $p "* ]] || keep+=("$p"); done
+  PKGS=("${keep[@]}")
+fi
 drop_conflicts
 
 echo "==> Installing packages from the official repos"
@@ -89,8 +118,11 @@ fi
 
 echo "==> Enabling the system services the Settings panels use"
 enable_services
-offer_tailscale_operator
-offer_snapshots
+# Machine-wide choices that belong to whoever set up the main session.
+if (( ! ALONGSIDE )); then
+  offer_tailscale_operator
+  offer_snapshots
+fi
 
 # Anything else this particular person wants, while we already have their
 # attention and a working AUR helper. Easy mode installs nothing extra: the
@@ -160,30 +192,60 @@ mkdir -p "$REPO/fuzzel" "$REPO/kitty" "$REPO/lifenote" "$REPO/swaylock"
 # shellcheck source=scripts/config-region.sh
 source "$REPO/scripts/config-region.sh"
 prepare_niri_local "$REPO" niri
-link "$REPO/niri/config.kdl"     "$HOME/.config/niri/config.kdl"
-link "$REPO/niri/local.kdl"      "$HOME/.config/niri/local.kdl"
-link "$REPO/fuzzel/fuzzel.ini"   "$HOME/.config/fuzzel/fuzzel.ini"
+if (( ALONGSIDE )); then
+  # Before anything runs lifeconf: the marker is how it knows to write
+  # LifeBranch's niri/kitty/waybar/menu files here, not over the main setup's.
+  mkdir -p "$CFG"
+  printf '%s\n' "LifeBranch is installed alongside another niri setup (install.sh --alongside)." \
+    "lifeconf keeps its niri, kitty, waybar and menu files in this directory." > "$CFG/alongside"
+fi
+link "$REPO/niri/config.kdl"     "$CFG/niri/config.kdl"
+link "$REPO/niri/local.kdl"      "$CFG/niri/local.kdl"
+if (( ALONGSIDE )); then
+  # lifemenu reads its own config before fuzzel.ini, so the generated menu
+  # theme goes there and the main setup's fuzzel keeps its look.
+  link "$REPO/fuzzel/fuzzel.ini" "$HOME/.config/lifemenu/config"
+else
+  link "$REPO/fuzzel/fuzzel.ini" "$HOME/.config/fuzzel/fuzzel.ini"
+fi
 link "$REPO/lifenote/config"     "$HOME/.config/lifenote/config"
-link "$REPO/kitty/rice.conf"     "$HOME/.config/kitty/rice.conf"
-link "$REPO/kitty/olive.conf"    "$HOME/.config/kitty/olive.conf"
+link "$REPO/kitty/rice.conf"     "$CFG/kitty/rice.conf"
+link "$REPO/kitty/olive.conf"    "$CFG/kitty/olive.conf"
 link "$REPO/tmpfiles/kitty.conf" "$HOME/.config/user-tmpfiles.d/kitty.conf"
 link "$REPO/swaylock/config"     "$HOME/.config/swaylock/config"
-link "$REPO/xdg/portals.conf"    "$HOME/.config/xdg-desktop-portal/portals.conf"
-link "$REPO/qt6ct/qt6ct.conf"    "$HOME/.config/qt6ct/qt6ct.conf"
-# Wayland platform vars: environment.d so the systemd user manager exports them
-# to D-Bus-activated and systemd-launched apps, not just to niri's own children.
-link "$REPO/environment.d/50-niri-platform.conf" \
-     "$HOME/.config/environment.d/50-niri-platform.conf"
-# Brave is Chromium, so it ignores ELECTRON_OZONE_PLATFORM_HINT and needs its
-# own flags file to stay pinned to Wayland.
-link "$REPO/brave/brave-flags.conf" "$HOME/.config/brave-flags.conf"
+if (( ! ALONGSIDE )); then
+  # One per user, not per session: alongside, these stay the main setup's.
+  link "$REPO/xdg/portals.conf"    "$HOME/.config/xdg-desktop-portal/portals.conf"
+  link "$REPO/qt6ct/qt6ct.conf"    "$HOME/.config/qt6ct/qt6ct.conf"
+  # Wayland platform vars: environment.d so the systemd user manager exports them
+  # to D-Bus-activated and systemd-launched apps, not just to niri's own children.
+  link "$REPO/environment.d/50-niri-platform.conf" \
+       "$HOME/.config/environment.d/50-niri-platform.conf"
+  # Brave is Chromium, so it ignores ELECTRON_OZONE_PLATFORM_HINT and needs its
+  # own flags file to stay pinned to Wayland.
+  link "$REPO/brave/brave-flags.conf" "$HOME/.config/brave-flags.conf"
+fi
 
-# Wire rice.conf into kitty.conf (appended -> last-wins over the stock config).
-KITTY_CONF="$HOME/.config/kitty/kitty.conf"
-touch "$KITTY_CONF"
-if ! grep -qxF 'include rice.conf' "$KITTY_CONF"; then
-  printf '\n# LifeBranch extras (transparency; managed in the repo).\ninclude rice.conf\n' >> "$KITTY_CONF"
-  echo "    appended 'include rice.conf' to $KITTY_CONF"
+if (( ALONGSIDE )); then
+  # The main setup's kitty.conf stays as it is. The session points
+  # KITTY_CONFIG_DIRECTORY here, at a kitty.conf that layers rice.conf over it.
+  KITTY_CONF="$CFG/kitty/kitty.conf"
+  if [[ ! -e $KITTY_CONF ]]; then
+    printf '%s\n' "# kitty in the LifeBranch session (install.sh --alongside): your own" \
+      "# kitty.conf first, then the LifeBranch extras over it." \
+      'include ${HOME}/.config/kitty/kitty.conf' 'include rice.conf' > "$KITTY_CONF"
+    echo "    wrote $KITTY_CONF"
+  fi
+  # lite-profile.sh, below, turns kitty's transparency down in this rice.conf.
+  export LIFEBRANCH_RICE="$CFG/kitty/rice.conf"
+else
+  # Wire rice.conf into kitty.conf (appended -> last-wins over the stock config).
+  KITTY_CONF="$HOME/.config/kitty/kitty.conf"
+  touch "$KITTY_CONF"
+  if ! grep -qxF 'include rice.conf' "$KITTY_CONF"; then
+    printf '\n# LifeBranch extras (transparency; managed in the repo).\ninclude rice.conf\n' >> "$KITTY_CONF"
+    echo "    appended 'include rice.conf' to $KITTY_CONF"
+  fi
 fi
 
 # kitty listen_on points into $XDG_RUNTIME_DIR, which is tmpfs and has no
@@ -240,7 +302,7 @@ echo "    linked ~/.local/bin/pinentry-fuzzel.sh (inert until gpg-agent.conf poi
 # is kept. write_region restores the previous file if the result does not parse.
 # (config-region.sh is already sourced, above the symlinks.) The regions live
 # in local.kdl, which config.kdl includes.
-NIRI_CFG="$HOME/.config/niri/local.kdl"
+NIRI_CFG="$CFG/niri/local.kdl"
 
 # Nothing about a touchpad is guessable: tap-to-click, two-finger scrolling and
 # where the right button lives all depend on what the hardware reports. Read it
@@ -429,9 +491,14 @@ echo "==> lifebar status bar (~/.local/bin/lifebar)"
 ln -sfn "$REPO/lifebar/target/release/lifebar" "$HOME/.local/bin/lifebar"
 link "$REPO/systemd/lifebar.service" "$HOME/.config/systemd/user/lifebar.service"
 systemctl --user daemon-reload
-systemctl --user disable waybar.service 2>/dev/null || true
-systemctl --user enable lifebar.service
-echo "    lifebar.service enabled (starts at next login; now: systemctl --user start lifebar)"
+if (( ALONGSIDE )); then
+  # Enabled, it would start in the main session too (WantedBy=graphical-session).
+  echo "    lifebar.service linked, not enabled: the LifeBranch session starts it"
+else
+  systemctl --user disable waybar.service 2>/dev/null || true
+  systemctl --user enable lifebar.service
+  echo "    lifebar.service enabled (starts at next login; now: systemctl --user start lifebar)"
+fi
 
 # lifeportal — apps' Open/Save dialogs become lifefiles (--pick), through
 # xdg-desktop-portal's FileChooser. Per-user install: a .portal file names the
@@ -445,8 +512,9 @@ ln -sfn "$REPO/lifeportal/lifebranch.portal" "$HOME/.local/share/xdg-desktop-por
 printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.lifebranch\nExec=%s\n' \
   "$HOME/.local/bin/lifeportal" \
   > "$HOME/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.lifebranch.service"
-# A running portal only reads backends at start.
-if systemctl --user -q is-active xdg-desktop-portal.service 2>/dev/null; then
+# A running portal only reads backends at start. Alongside, portals.conf isn't
+# linked, so nothing routes to lifeportal and the main session's portal stays up.
+if (( ! ALONGSIDE )) && systemctl --user -q is-active xdg-desktop-portal.service 2>/dev/null; then
   systemctl --user restart xdg-desktop-portal.service || true
 fi
 
@@ -526,16 +594,22 @@ echo "    installed lifeconf.desktop (launch 'lifeconf' from fuzzel)"
 # only while discharging, so saying yes on a docked laptop costs nothing.
 offer_idle_suspend "$HOME/.config/lifeconf/theme.toml"
 
-# The tray applets, waybar, wob, udiskie, fuzzel, mako and polkit-kde-agent that
-# the life* components replaced: offer to remove what is left of them.
-offer_remove_legacy
+if (( ALONGSIDE )); then
+  # The main session still runs waybar, mako, fuzzel and the applets, and GTK
+  # settings are one per user: both stay exactly as they are.
+  echo "==> Alongside: keeping the main setup's packages and GTK theme/cursor"
+else
+  # The tray applets, waybar, wob, udiskie, fuzzel, mako and polkit-kde-agent that
+  # the life* components replaced: offer to remove what is left of them.
+  offer_remove_legacy
 
-echo "==> GTK dark theme + cursor (GTK apps; Qt/KDE keeps its own settings)"
-if command -v gsettings >/dev/null 2>&1; then
-  gsettings set org.gnome.desktop.interface gtk-theme "adw-gtk3-dark"
-  gsettings set org.gnome.desktop.interface color-scheme "prefer-dark"
-  gsettings set org.gnome.desktop.interface cursor-theme "LifeBranch-dark"
-  gsettings set org.gnome.desktop.interface cursor-size 24
+  echo "==> GTK dark theme + cursor (GTK apps; Qt/KDE keeps its own settings)"
+  if command -v gsettings >/dev/null 2>&1; then
+    gsettings set org.gnome.desktop.interface gtk-theme "adw-gtk3-dark"
+    gsettings set org.gnome.desktop.interface color-scheme "prefer-dark"
+    gsettings set org.gnome.desktop.interface cursor-theme "LifeBranch-dark"
+    gsettings set org.gnome.desktop.interface cursor-size 24
+  fi
 fi
 
 # --- Performance profile -----------------------------------------------------
@@ -555,8 +629,55 @@ else
   echo "    (turn it down any time: ~/.local/bin/lite-profile.sh --apply)"
 fi
 
+if (( ALONGSIDE )); then
+  echo "==> LifeBranch login session"
+  # Regions are only rewritten, never created, so a local.kdl from before the
+  # alongside region existed gets an empty one first.
+  real=$(readlink -f "$NIRI_CFG")
+  if ! has_region "$real" alongside; then
+    printf '// LIFEBRANCH:BEGIN alongside\n// LIFEBRANCH:END alongside\n' >> "$real"
+  fi
+  block=$(mktemp)
+  cat > "$block" <<'KDL'
+// LifeBranch runs as a second login session here (install.sh --alongside).
+// session/lifebranch-session hands niri this config through systemd; clear it
+// there at once (niri has read it by now) so that logging out and straight
+// back in to the other niri session can't pick this config up.
+spawn-at-startup "systemctl" "--user" "unset-environment" "NIRI_CONFIG"
+// lifebar.service isn't enabled for every login, so this session starts it.
+// PartOf=graphical-session.target stops it again at logout.
+spawn-at-startup "systemctl" "--user" "start" "lifebar.service"
+KDL
+  write_region "$NIRI_CFG" alongside "$block" niri validate --config || true
+  rm -f "$block"
+  # /usr/share, not /usr/local/share: LightDM (and older SDDM) only look
+  # there. No package owns the file, so pacman leaves it alone.
+  sudo install -Dm755 "$REPO/session/lifebranch-session" /usr/local/bin/lifebranch-session
+  sudo install -Dm644 "$REPO/session/lifebranch.desktop" \
+    /usr/share/wayland-sessions/lifebranch.desktop
+  echo "    installed the LifeBranch session (/usr/share/wayland-sessions/lifebranch.desktop)"
+fi
+
 echo "==> Validating niri config"
-niri validate
+niri validate --config "$CFG/niri/config.kdl"
+
+if (( ALONGSIDE )); then
+  cat <<'EOF'
+
+==> Done (alongside).
+    - Log out and pick "LifeBranch" at the login screen; "Niri" is still your
+      main setup, untouched. Switch between them at each login.
+    - LifeBranch's niri and kitty configs: ~/.config/lifebranch/ (links into
+      this checkout). lifeconf knows about it from ~/.config/lifebranch/alongside.
+    - Shared on purpose, because they are one per user: GTK/Qt theme, default
+      apps, ~/.config/autostart, the notification D-Bus mask, the scripts in
+      ~/.local/bin (LifeBranch's are the *.sh ones).
+    - Keyboard cheat sheet in the LifeBranch session: Mod+Slash.
+    - Don't run greeter-install.sh for this: it replaces the login screen for
+      both sessions.
+EOF
+  exit 0
+fi
 
 cat <<'EOF'
 
