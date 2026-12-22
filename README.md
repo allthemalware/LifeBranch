@@ -520,6 +520,14 @@ next time you open it.
 ## Notes
 
 - **xwayland-satellite** is auto-managed by niri 26.04 once installed — no manual spawn.
+- **No X server.** Nothing here needs Xorg: X11-only apps run on Xwayland
+  (`xorg-xwayland`, which xwayland-satellite pulls in). The X server itself
+  (`xorg-server` and the `xf86-video-*` drivers) is only there for an X
+  display manager such as SDDM or LightDM, and a driver ABI bump in it, like
+  26.1's in December 2026, can leave that login screen black until the drivers
+  catch up. Once `greeter-install.sh` has put greetd in its place,
+  `sudo pacman -Rs sddm xorg-server` (or `lightdm`) takes the lot away, and
+  pacman refuses if anything else still needs it.
 - **Super-key diagnostic:** if Super seems dead, open a terminal with `Ctrl+Alt+Return`,
   run `wev`, and press the Left Windows key — you should see `sym Super_L` and `Mod4`.
 - Screen lock: lifelock/swayidle, armed at session start. Suspend policy is a

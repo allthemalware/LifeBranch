@@ -4,7 +4,11 @@
 // ("british", "dvorak") as well as by code, and check variants and options
 // rather than only their characters.
 
-pub const LIST: &str = "/usr/share/X11/xkb/rules/evdev.lst";
+/// Where evdev.lst lives, first match wins. xkeyboard-config 2.45 moved its
+/// data to /usr/share/xkeyboard-config-2 and keeps /usr/share/X11/xkb only as
+/// a compatibility link, which a machine without the X server stack need not
+/// carry; the old path stays as the fallback for older installs.
+pub const LISTS: [&str; 2] = ["/usr/share/xkeyboard-config-2/rules/evdev.lst", "/usr/share/X11/xkb/rules/evdev.lst"];
 
 #[derive(Default)]
 pub struct Xkb {
@@ -18,7 +22,12 @@ pub struct Xkb {
 
 impl Xkb {
     pub fn load() -> Option<Xkb> {
-        Some(Xkb::parse(&std::fs::read_to_string(LIST).ok()?))
+        LISTS.iter().find_map(|p| std::fs::read_to_string(p).ok()).map(|t| Xkb::parse(&t))
+    }
+
+    /// The list in use, for messages that point at it.
+    pub fn path() -> &'static str {
+        LISTS.iter().copied().find(|p| std::path::Path::new(p).exists()).unwrap_or(LISTS[0])
     }
 
     pub fn parse(text: &str) -> Xkb {
@@ -109,7 +118,7 @@ pub fn options(x: &Xkb, input: &str) -> Result<String, String> {
         let near: Vec<&str> =
             x.options.iter().filter(|(_, d)| d.to_lowercase().contains(&w)).take(4).map(|(c, _)| c.as_str()).collect();
         return Err(if near.is_empty() {
-            format!("no xkb option {p:?} (see {LIST})")
+            format!("no xkb option {p:?} (see {})", Xkb::path())
         } else {
             format!("no xkb option {p:?}; did you mean {}?", near.join(", "))
         });

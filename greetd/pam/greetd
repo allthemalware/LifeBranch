@@ -15,7 +15,8 @@
 # token. Put it first and the session logs
 #     gkr-pam: no password is available for user
 # and the keyring stays locked. `-session ... auto_start` likewise comes after
-# `session include`. Mirror /etc/pam.d/sddm if in doubt — it is the reference.
+# `session include`. Mirror /etc/pam.d/sddm if in doubt — it is the reference
+# (removing the sddm package takes it along).
 #
 # The leading `-` means "skip silently if the module is missing"; `optional`
 # means a keyring failure never blocks login. Neither saves you from a syntax
