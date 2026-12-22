@@ -7,10 +7,10 @@ license = "GPL-3.0-or-later"
 authors = ["Whyte Erminae"]
 
 [dependencies]
-# Pinned: app.rs is written against the vendored 0.20.0 source (xdg window,
+# Pinned: app.rs is written against the vendored 0.21.1 source (xdg window,
 # seat/keyboard repeat semantics). Bump deliberately, re-verifying (and keep
 # in lockstep with ../lifelock, which shares the pin and several modules).
-smithay-client-toolkit = "=0.20.0"
+smithay-client-toolkit = "=0.21.1"
 libc = "0.2"
 zeroize = "1"
 lifefont = { path = "../lifefont" }  # lazy glyphs; see lifefont/Cargo.toml

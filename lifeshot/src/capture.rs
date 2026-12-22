@@ -9,7 +9,7 @@
 
 use crate::image::Image;
 use smithay_client_toolkit::{
-    delegate_output, delegate_registry, delegate_shm,
+    delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::client::{
         globals::registry_queue_init,
@@ -104,9 +104,8 @@ impl ProvidesRegistryState for Cap {
     }
     registry_handlers![OutputState];
 }
-delegate_output!(Cap);
-delegate_shm!(Cap);
 delegate_registry!(Cap);
+smithay_client_toolkit::delegate_dispatch2!(Cap);
 
 impl Dispatch<ZwlrScreencopyManagerV1, ()> for Cap {
     fn event(_: &mut Self, _: &ZwlrScreencopyManagerV1, _: <ZwlrScreencopyManagerV1 as smithay_client_toolkit::reexports::client::Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}

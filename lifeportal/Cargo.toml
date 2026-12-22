@@ -8,8 +8,9 @@ authors = ["Whyte Erminae"]
 
 [dependencies]
 # The portal backend interface is D-Bus (the exception lifenote, lifeauth and
-# lifebar make too). Blocking API; each dialog runs off zbus's executor.
-zbus = "5"
+# lifebar make too). The main thread runs it in zbus::block_on; each dialog
+# waits on a thread of the `blocking` pool.
+zbus = "6"
 blocking = "1"
 libc = "0.2"
 

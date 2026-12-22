@@ -13,14 +13,14 @@
 
 use crate::prompt::{self, Slot};
 use std::collections::HashMap;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 pub const PATH: &str = "/org/freedesktop/NetworkManager/SecretAgent";
 const ALLOW_INTERACTION: u32 = 0x1;
 const REQUEST_NEW: u32 = 0x2;
 pub const VPN_HINTS: u32 = 0x1;
 
-pub type Settings = HashMap<String, HashMap<String, OwnedValue>>;
+pub type Settings = HashMap<String, HashMap<String, OwnedVariant>>;
 
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "org.freedesktop.NetworkManager.SecretAgent")]
@@ -39,8 +39,8 @@ pub struct Question {
     pub secret: bool,
 }
 
-fn plain<'a, 'v>(mut v: &'a Value<'v>) -> &'a Value<'v> {
-    while let Value::Value(inner) = v {
+fn plain<'a, 'v>(mut v: &'a Variant<'v>) -> &'a Variant<'v> {
+    while let Variant::Variant(inner) = v {
         v = inner;
     }
     v
@@ -48,14 +48,14 @@ fn plain<'a, 'v>(mut v: &'a Value<'v>) -> &'a Value<'v> {
 
 fn get_str(s: &Settings, group: &str, key: &str) -> Option<String> {
     match s.get(group)?.get(key).map(|v| plain(v)) {
-        Some(Value::Str(x)) => Some(x.to_string()),
+        Some(Variant::Str(x)) => Some(x.to_string()),
         _ => None,
     }
 }
 
 fn get_strs(s: &Settings, group: &str, key: &str) -> Vec<String> {
     match s.get(group).and_then(|g| g.get(key)).map(|v| plain(v)) {
-        Some(Value::Array(a)) => a.iter().filter_map(|v| if let Value::Str(x) = plain(v) { Some(x.to_string()) } else { None }).collect(),
+        Some(Variant::Array(a)) => a.iter().filter_map(|v| if let Variant::Str(x) = plain(v) { Some(x.to_string()) } else { None }).collect(),
         _ => Vec::new(),
     }
 }
@@ -63,8 +63,8 @@ fn get_strs(s: &Settings, group: &str, key: &str) -> Vec<String> {
 /// The wifi network's name, for the prompt.
 fn ssid(s: &Settings) -> Option<String> {
     match s.get("802-11-wireless")?.get("ssid").map(|v| plain(v)) {
-        Some(Value::Array(a)) => {
-            let b: Vec<u8> = a.iter().filter_map(|v| if let Value::U8(u) = plain(v) { Some(*u) } else { None }).collect();
+        Some(Variant::Array(a)) => {
+            let b: Vec<u8> = a.iter().filter_map(|v| if let Variant::U8(u) = plain(v) { Some(*u) } else { None }).collect();
             Some(String::from_utf8_lossy(&b).into_owned())
         }
         _ => None,
@@ -121,15 +121,15 @@ pub fn questions(s: &Settings, setting: &str, hints: &[String]) -> Option<Vec<Qu
 
 /// NM's answer shape: {setting: {key: value}}; a VPN's go in vpn.secrets.
 pub fn answer(setting: &str, given: Vec<(String, String)>) -> Settings {
-    let mut inner: HashMap<String, OwnedValue> = HashMap::new();
+    let mut inner: HashMap<String, OwnedVariant> = HashMap::new();
     if setting == "vpn" {
         let secrets: HashMap<String, String> = given.into_iter().collect();
-        if let Ok(v) = OwnedValue::try_from(Value::from(secrets)) {
+        if let Ok(v) = OwnedVariant::try_from(Variant::from(secrets)) {
             inner.insert("secrets".into(), v);
         }
     } else {
         for (k, v) in given {
-            inner.insert(k, OwnedValue::from(zbus::zvariant::Str::from(v)));
+            inner.insert(k, OwnedVariant::from(zbus::Str::from(v)));
         }
     }
     HashMap::from([(setting.to_string(), inner)])
@@ -198,10 +198,10 @@ impl Agent {
 mod tests {
     use super::*;
 
-    fn s(pairs: &[(&str, &str, Value<'static>)]) -> Settings {
+    fn s(pairs: &[(&str, &str, Variant<'static>)]) -> Settings {
         let mut m: Settings = HashMap::new();
         for (g, k, v) in pairs {
-            m.entry(g.to_string()).or_default().insert(k.to_string(), OwnedValue::try_from(v.clone()).unwrap());
+            m.entry(g.to_string()).or_default().insert(k.to_string(), OwnedVariant::try_from(v.clone()).unwrap());
         }
         m
     }
@@ -209,27 +209,27 @@ mod tests {
     #[test]
     fn wifi_asks_for_the_right_key() {
         let c = s(&[
-            ("connection", "id", Value::from("Cafe")),
-            ("connection", "type", Value::from("802-11-wireless")),
-            ("802-11-wireless", "ssid", Value::from(b"Cafe Free".to_vec())),
-            ("802-11-wireless-security", "key-mgmt", Value::from("wpa-psk")),
+            ("connection", "id", Variant::from("Cafe")),
+            ("connection", "type", Variant::from("802-11-wireless")),
+            ("802-11-wireless", "ssid", Variant::from(b"Cafe Free".to_vec())),
+            ("802-11-wireless-security", "key-mgmt", Variant::from("wpa-psk")),
         ]);
         assert_eq!(describe(&c), "Wi-Fi network Cafe Free");
         assert_eq!(questions(&c, "802-11-wireless-security", &[]).unwrap()[0].key, "psk");
-        let wep = s(&[("802-11-wireless-security", "key-mgmt", Value::from("none"))]);
+        let wep = s(&[("802-11-wireless-security", "key-mgmt", Variant::from("none"))]);
         assert_eq!(questions(&wep, "802-11-wireless-security", &[]).unwrap()[0].key, "wep-key0");
-        let eap = s(&[("802-11-wireless-security", "key-mgmt", Value::from("wpa-eap"))]);
+        let eap = s(&[("802-11-wireless-security", "key-mgmt", Variant::from("wpa-eap"))]);
         assert!(questions(&eap, "802-11-wireless-security", &[]).is_none(), "asked under 802-1x instead");
     }
 
     #[test]
     fn enterprise_asks_identity_only_when_missing_and_tls_asks_the_key() {
-        let peap = s(&[("802-1x", "eap", Value::from(vec!["peap"]))]);
+        let peap = s(&[("802-1x", "eap", Variant::from(vec!["peap"]))]);
         let q: Vec<String> = questions(&peap, "802-1x", &[]).unwrap().into_iter().map(|q| q.key).collect();
         assert_eq!(q, ["identity", "password"]);
-        let known = s(&[("802-1x", "eap", Value::from(vec!["ttls"])), ("802-1x", "identity", Value::from("me@uni"))]);
+        let known = s(&[("802-1x", "eap", Variant::from(vec!["ttls"])), ("802-1x", "identity", Variant::from("me@uni"))]);
         assert_eq!(questions(&known, "802-1x", &[]).unwrap().len(), 1);
-        let tls = s(&[("802-1x", "eap", Value::from(vec!["tls"]))]);
+        let tls = s(&[("802-1x", "eap", Variant::from(vec!["tls"]))]);
         assert_eq!(questions(&tls, "802-1x", &[]).unwrap()[0].key, "private-key-password");
     }
 

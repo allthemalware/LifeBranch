@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -25,29 +25,29 @@ pub struct Req {
     pub name: Option<String>,
 }
 
-fn plain<'a, 'v>(mut v: &'a Value<'v>) -> &'a Value<'v> {
-    while let Value::Value(inner) = v {
+fn plain<'a, 'v>(mut v: &'a Variant<'v>) -> &'a Variant<'v> {
+    while let Variant::Variant(inner) = v {
         v = inner;
     }
     v
 }
 
-fn flag(o: &HashMap<String, OwnedValue>, k: &str) -> bool {
-    matches!(o.get(k).map(|v| plain(v)), Some(Value::Bool(true)))
+fn flag(o: &HashMap<String, OwnedVariant>, k: &str) -> bool {
+    matches!(o.get(k).map(|v| plain(v)), Some(Variant::Bool(true)))
 }
 
-fn string(o: &HashMap<String, OwnedValue>, k: &str) -> Option<String> {
+fn string(o: &HashMap<String, OwnedVariant>, k: &str) -> Option<String> {
     match o.get(k).map(|v| plain(v)) {
-        Some(Value::Str(s)) => Some(s.to_string()),
+        Some(Variant::Str(s)) => Some(s.to_string()),
         _ => None,
     }
 }
 
 /// An `ay` option: a NUL-terminated path.
-pub fn bytes(v: &Value) -> Option<Vec<u8>> {
+pub fn bytes(v: &Variant) -> Option<Vec<u8>> {
     match plain(v) {
-        Value::Array(a) => {
-            let mut b: Vec<u8> = a.iter().filter_map(|x| if let Value::U8(u) = plain(x) { Some(*u) } else { None }).collect();
+        Variant::Array(a) => {
+            let mut b: Vec<u8> = a.iter().filter_map(|x| if let Variant::U8(u) = plain(x) { Some(*u) } else { None }).collect();
             while b.last() == Some(&0) {
                 b.pop();
             }
@@ -57,7 +57,7 @@ pub fn bytes(v: &Value) -> Option<Vec<u8>> {
     }
 }
 
-fn path_opt(o: &HashMap<String, OwnedValue>, k: &str) -> Option<PathBuf> {
+fn path_opt(o: &HashMap<String, OwnedVariant>, k: &str) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     o.get(k).and_then(|v| bytes(v)).map(|b| PathBuf::from(std::ffi::OsString::from_vec(b)))
 }
@@ -68,7 +68,7 @@ pub fn home() -> PathBuf {
 
 /// Build the request from the portal call. Where to start: the app's
 /// current_folder, else the current_file's folder (Save), else home.
-pub fn request(kind: Kind, title: &str, o: &HashMap<String, OwnedValue>) -> Req {
+pub fn request(kind: Kind, title: &str, o: &HashMap<String, OwnedVariant>) -> Req {
     let current_file = path_opt(o, "current_file");
     let dir = path_opt(o, "current_folder")
         .or_else(|| current_file.as_ref().and_then(|f| f.parent().map(Path::to_path_buf)))
@@ -91,9 +91,9 @@ pub fn request(kind: Kind, title: &str, o: &HashMap<String, OwnedValue>) -> Req 
 }
 
 /// SaveFiles' `files` option: the names, as `aay`.
-pub fn file_names(o: &HashMap<String, OwnedValue>) -> Vec<String> {
+pub fn file_names(o: &HashMap<String, OwnedVariant>) -> Vec<String> {
     match o.get("files").map(|v| plain(v)) {
-        Some(Value::Array(a)) => a
+        Some(Variant::Array(a)) => a
             .iter()
             .filter_map(bytes)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
@@ -162,25 +162,25 @@ pub fn uris(r: &Req, picked: &[PathBuf]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn opts(pairs: Vec<(&str, Value<'static>)>) -> HashMap<String, OwnedValue> {
-        pairs.into_iter().map(|(k, v)| (k.to_string(), OwnedValue::try_from(v).unwrap())).collect()
+    fn opts(pairs: Vec<(&str, Variant<'static>)>) -> HashMap<String, OwnedVariant> {
+        pairs.into_iter().map(|(k, v)| (k.to_string(), OwnedVariant::try_from(v).unwrap())).collect()
     }
 
-    fn ay(s: &str) -> Value<'static> {
+    fn ay(s: &str) -> Variant<'static> {
         let mut b = s.as_bytes().to_vec();
         b.push(0);
-        Value::from(b)
+        Variant::from(b)
     }
 
     #[test]
     fn open_with_options() {
-        let o = opts(vec![("multiple", Value::from(true)), ("current_folder", ay("/tmp"))]);
+        let o = opts(vec![("multiple", Variant::from(true)), ("current_folder", ay("/tmp"))]);
         let r = request(Kind::Open, "Open Image", &o);
         assert!(r.multiple && !r.directory);
         assert_eq!(r.dir, PathBuf::from("/tmp"));
         let a = lifefiles_args(&r, Path::new("/run/x"));
         assert_eq!(a, ["--pick", "--multiple", "--title", "Open Image", "--out", "/run/x", "/tmp"]);
-        let d = request(Kind::Open, "", &opts(vec![("directory", Value::from(true)), ("current_folder", ay("/nonexistent"))]));
+        let d = request(Kind::Open, "", &opts(vec![("directory", Variant::from(true)), ("current_folder", ay("/nonexistent"))]));
         assert!(d.directory);
         assert_eq!(d.dir, home(), "a folder that isn't there falls back to home");
     }
@@ -189,7 +189,7 @@ mod tests {
     fn save_takes_the_name_and_folder_from_current_file() {
         let r = request(Kind::Save, "Save As", &opts(vec![("current_file", ay("/tmp/report.odt"))]));
         assert_eq!((r.name.as_deref(), r.dir.as_path()), (Some("report.odt"), Path::new("/tmp")));
-        let r = request(Kind::Save, "", &opts(vec![("current_name", Value::from("x.png")), ("multiple", Value::from(true))]));
+        let r = request(Kind::Save, "", &opts(vec![("current_name", Variant::from("x.png")), ("multiple", Variant::from(true))]));
         assert_eq!(r.name.as_deref(), Some("x.png"));
         assert!(!r.multiple, "a save is one file");
         assert!(lifefiles_args(&r, Path::new("/o")).windows(2).any(|w| w == ["--save", "x.png"]));
@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn save_files_picks_a_folder_and_names_stay_names() {
-        let o = opts(vec![("files", Value::from(vec![Value::from(b"a.txt\0".to_vec()), Value::from(b"../../etc/passwd\0".to_vec())]))]);
+        let o = opts(vec![("files", Variant::from(vec![Variant::from(b"a.txt\0".to_vec()), Variant::from(b"../../etc/passwd\0".to_vec())]))]);
         let names = file_names(&o);
         assert_eq!(names, ["a.txt", "passwd"]);
         let r = request(Kind::SaveFiles(names), "", &o);

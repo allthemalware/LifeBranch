@@ -16,7 +16,7 @@ use crate::sessions::Sessions;
 use crate::state::{Greeter, Phase, IDLE_COLLAPSE_SECS, USERNAME_MAX};
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
@@ -342,7 +342,7 @@ impl App {
                     self.cfg.user_px,
                 );
                 let surface = self.window.wl_surface();
-                surface.frame(&self.qh, surface.clone());
+                surface.frame(&self.qh, FrameCallbackData(surface.clone()));
                 buffer.attach_to(surface).expect("attach");
                 surface.damage_buffer(0, 0, w as i32, h as i32);
                 surface.commit();
@@ -681,12 +681,5 @@ impl ProvidesRegistryState for App {
     }
     registry_handlers![OutputState, SeatState];
 }
-
-smithay_client_toolkit::delegate_compositor!(App);
-smithay_client_toolkit::delegate_output!(App);
-smithay_client_toolkit::delegate_seat!(App);
-smithay_client_toolkit::delegate_keyboard!(App);
-smithay_client_toolkit::delegate_shm!(App);
-smithay_client_toolkit::delegate_xdg_shell!(App);
-smithay_client_toolkit::delegate_xdg_window!(App);
 smithay_client_toolkit::delegate_registry!(App);
+smithay_client_toolkit::delegate_dispatch2!(App);

@@ -8,8 +8,12 @@ authors = ["Whyte Erminae"]
 
 [dependencies]
 # The agent interface and the Authority are D-Bus; hand-rolling that wire
-# protocol is not worth it (the same exception lifenote makes). Blocking API.
-zbus = "5"
+# protocol is not worth it (the same exception lifenote makes). Driven from
+# plain threads through zbus::block_on.
+zbus = "6"
+# Stream::poll_next, to read a zbus MessageStream without futures-util
+# (zbus already depends on it).
+futures-core = "0.3"
 # Runs the blocking password exchange off zbus's executor, so a
 # CancelAuthentication can arrive while a prompt is open.
 blocking = "1"

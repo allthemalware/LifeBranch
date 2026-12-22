@@ -15,7 +15,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{OwnedVariant, Variant};
 use zeroize::Zeroizing;
 
 /// Tries before giving up, like polkit's own agents.
@@ -53,12 +53,12 @@ impl Agent {
 
 /// Which identity to authenticate as: ourselves when allowed, else the first
 /// unix-user offered (root, or the first admin).
-pub fn pick_identity(ids: &[(String, HashMap<String, OwnedValue>)], me: u32) -> Option<u32> {
+pub fn pick_identity(ids: &[(String, HashMap<String, OwnedVariant>)], me: u32) -> Option<u32> {
     let uids: Vec<u32> = ids
         .iter()
         .filter(|(kind, _)| kind == "unix-user")
         .filter_map(|(_, d)| match d.get("uid").map(|v| &**v) {
-            Some(Value::U32(u)) => Some(*u),
+            Some(Variant::U32(u)) => Some(*u),
             _ => None,
         })
         .collect();
@@ -100,7 +100,7 @@ impl Agent {
         _icon_name: String, // pure text: no icons
         _details: HashMap<String, String>,
         cookie: String,
-        identities: Vec<(String, HashMap<String, OwnedValue>)>,
+        identities: Vec<(String, HashMap<String, OwnedVariant>)>,
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
     ) -> Result<(), AgentError> {
@@ -257,9 +257,9 @@ fn prompt(
 mod tests {
     use super::*;
 
-    fn id(kind: &str, key: &str, v: u32) -> (String, HashMap<String, OwnedValue>) {
+    fn id(kind: &str, key: &str, v: u32) -> (String, HashMap<String, OwnedVariant>) {
         let mut d = HashMap::new();
-        d.insert(key.to_string(), OwnedValue::from(v));
+        d.insert(key.to_string(), OwnedVariant::from(v));
         (kind.to_string(), d)
     }
 

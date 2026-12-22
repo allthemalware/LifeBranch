@@ -8,7 +8,7 @@ authors = ["Whyte Erminae"]
 
 [dependencies]
 # Same sctk + lifefont stack as lifelock/lifenote/lifeconf, pinned in lockstep.
-smithay-client-toolkit = "=0.20.0"
+smithay-client-toolkit = "=0.21.1"
 lifefont = { path = "../lifefont" }  # lazy glyphs; see lifefont/Cargo.toml
 libc = "0.2"
 # wlr-screencopy: the one protocol sctk doesn't wrap. It is already in the

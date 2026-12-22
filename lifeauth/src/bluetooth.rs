@@ -9,7 +9,7 @@
 // notification. Cancel (the device gave up) closes the open prompt.
 
 use crate::prompt::{self, Slot};
-use zbus::zvariant::{ObjectPath, OwnedValue};
+use zbus::{ObjectPath, OwnedVariant};
 
 pub const PATH: &str = "/org/lifebranch/BluetoothAgent";
 
@@ -31,7 +31,7 @@ pub struct Agent {
 async fn name(conn: &zbus::Connection, device: &ObjectPath<'_>) -> String {
     let get = async {
         let p = zbus::Proxy::new(conn, "org.bluez", device.to_owned(), "org.freedesktop.DBus.Properties").await?;
-        let v: OwnedValue = p.call("Get", &("org.bluez.Device1", "Alias")).await?;
+        let v: OwnedVariant = p.call("Get", &("org.bluez.Device1", "Alias")).await?;
         String::try_from(v).map_err(zbus::Error::from)
     };
     get.await.unwrap_or_else(|_| device.as_str().rsplit('/').next().unwrap_or("device").replace("dev_", "").replace('_', ":"))

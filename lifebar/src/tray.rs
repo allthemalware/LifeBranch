@@ -7,15 +7,17 @@
 // (com.canonical.dbusmenu) as a lifemenu list.
 //
 // All of this is D-Bus, through zbus on its own threads: the bar's window
-// only ever sees a list of labels.
+// only ever sees a list of labels. The connection is built inside
+// zbus::block_on on the main thread, and zbus runs it on its helper thread
+// from then on; the worker threads here each wait in a block_on of their own.
 
+use futures_core::Stream;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use zbus::blocking::Connection;
 use zbus::fdo::RequestNameFlags;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedValue, Value};
+use zbus::{Connection, OwnedVariant, Variant};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -67,7 +69,7 @@ struct Watcher {
 
 #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
-    fn register_status_notifier_item(
+    async fn register_status_notifier_item(
         &self,
         service: String,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
@@ -85,7 +87,7 @@ impl Watcher {
             items.push(entry.clone());
         }
         let _ = self.changed.send(());
-        let _ = zbus::block_on(Watcher::status_notifier_item_registered(&emitter, &entry));
+        let _ = Watcher::status_notifier_item_registered(&emitter, &entry).await;
     }
 
     fn register_status_notifier_host(&self, _service: String) {}
@@ -115,14 +117,29 @@ impl Watcher {
 
 // ---- reading items -----------------------------------------------------------
 
-fn props(conn: &Connection, bus: &str, path: &str) -> Option<HashMap<String, OwnedValue>> {
-    let reply = conn.call_method(Some(bus), path, Some("org.freedesktop.DBus.Properties"), "GetAll", &(ITEM,)).ok()?;
+/// The next message of a stream (what futures-util's StreamExt::next does,
+/// without the crate).
+async fn next_message(s: &mut zbus::MessageStream) -> Option<zbus::Result<zbus::Message>> {
+    std::future::poll_fn(|cx| std::pin::Pin::new(&mut *s).poll_next(cx)).await
+}
+
+/// A method call from a plain thread: never from inside a zbus task, where
+/// block_on panics.
+fn call<B>(conn: &Connection, bus: &str, path: &str, iface: &str, method: &str, body: &B) -> zbus::Result<zbus::Message>
+where
+    B: serde::Serialize + zbus::wire::DynamicType,
+{
+    zbus::block_on(conn.call_method(Some(bus), path, Some(iface), method, body))
+}
+
+fn props(conn: &Connection, bus: &str, path: &str) -> Option<HashMap<String, OwnedVariant>> {
+    let reply = call(conn, bus, path, "org.freedesktop.DBus.Properties", "GetAll", &(ITEM,)).ok()?;
     reply.body().deserialize().ok()
 }
 
-fn s(p: &HashMap<String, OwnedValue>, k: &str) -> String {
+fn s(p: &HashMap<String, OwnedVariant>, k: &str) -> String {
     match p.get(k).map(|v| &**v) {
-        Some(Value::Str(s)) => s.to_string(),
+        Some(Variant::Str(s)) => s.to_string(),
         _ => String::new(),
     }
 }
@@ -140,32 +157,39 @@ fn read_item(conn: &Connection, entry: &str) -> Option<Item> {
 /// Run the tray: become (or find) the watcher, then keep `send` fed with the
 /// current item list. Returns only on a fatal D-Bus error.
 pub fn run(send: impl Fn(Vec<Item>) + Send + 'static) -> Result<Connection, String> {
-    let conn = Connection::session().map_err(|e| format!("session bus: {e}"))?;
     let items: Arc<Mutex<Vec<String>>> = Arc::default();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
 
-    let own = conn
-        .request_name_with_flags(WATCHER, RequestNameFlags::DoNotQueue.into())
-        .is_ok_and(|r| matches!(r, zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner));
-    if own {
-        conn.object_server()
-            .at(WATCHER_PATH, Watcher { items: items.clone(), changed: tx.clone() })
-            .map_err(|e| format!("watcher: {e}"))?;
-        if let Ok(i) = conn.object_server().interface::<_, Watcher>(WATCHER_PATH) {
-            let _ = zbus::block_on(Watcher::status_notifier_host_registered(i.signal_emitter()));
-        }
-    } else {
-        // Another watcher (waybar, during a switch-over): be a host of it.
-        let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
-        let _ = conn.request_name(host.as_str());
-        let _ = conn.call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierHost", &(host.as_str(),));
-        let r = conn.call_method(Some(WATCHER), WATCHER_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "RegisteredStatusNotifierItems"));
-        if let Ok(v) = r.and_then(|m| m.body().deserialize::<OwnedValue>().map_err(Into::into)) {
-            if let Ok(list) = Vec::<String>::try_from(v) {
-                *items.lock().unwrap() = list;
+    let (conn, own) = zbus::block_on(async {
+        let conn = Connection::session().await.map_err(|e| format!("session bus: {e}"))?;
+        let own = conn
+            .request_name_with_flags(WATCHER, RequestNameFlags::DO_NOT_QUEUE)
+            .await
+            .is_ok_and(|r| matches!(r, zbus::fdo::RequestNameReply::PrimaryOwner | zbus::fdo::RequestNameReply::AlreadyOwner));
+        if own {
+            conn.object_server()
+                .at(WATCHER_PATH, Watcher { items: items.clone(), changed: tx.clone() })
+                .await
+                .map_err(|e| format!("watcher: {e}"))?;
+            if let Ok(i) = conn.object_server().interface::<_, Watcher>(WATCHER_PATH).await {
+                let _ = Watcher::status_notifier_host_registered(i.signal_emitter()).await;
+            }
+        } else {
+            // Another watcher (waybar, during a switch-over): be a host of it.
+            let host = format!("org.kde.StatusNotifierHost-{}", std::process::id());
+            let _ = conn.request_name(host.as_str()).await;
+            let _ = conn.call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierHost", &(host.as_str(),)).await;
+            let r = conn
+                .call_method(Some(WATCHER), WATCHER_PATH, Some("org.freedesktop.DBus.Properties"), "Get", &(WATCHER, "RegisteredStatusNotifierItems"))
+                .await;
+            if let Ok(v) = r.and_then(|m| m.body().deserialize::<OwnedVariant>().map_err(Into::into)) {
+                if let Ok(list) = Vec::<String>::try_from(v) {
+                    *items.lock().unwrap() = list;
+                }
             }
         }
-    }
+        Ok::<_, String>((conn, own))
+    })?;
 
     // Signals: items changing title/status, items (un)registering with a
     // foreign watcher, and bus names vanishing (an app quit).
@@ -179,17 +203,20 @@ pub fn run(send: impl Fn(Vec<Item>) + Send + 'static) -> Result<Connection, Stri
             format!("type='signal',interface='{WATCHER}'"),
             "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged'".to_string(),
         ];
-        let mut its = Vec::new();
-        for r in rules {
-            if let Ok(it) = zbus::blocking::MessageIterator::for_match_rule(r.as_str(), &sig_conn, Some(64)) {
-                its.push(it);
+        let its: Vec<zbus::MessageStream> = zbus::block_on(async {
+            let mut its = Vec::new();
+            for r in rules {
+                if let Ok(it) = zbus::MessageStream::for_match_rule(r.as_str(), &sig_conn, std::num::NonZeroUsize::new(64)).await {
+                    its.push(it);
+                }
             }
-        }
-        // One thread per stream: MessageIterator blocks.
+            its
+        });
+        // One thread per stream, each waiting in its own block_on.
         for mut it in its {
             let (items, tx, conn) = (sig_items.clone(), sig_tx.clone(), sig_conn.clone());
-            std::thread::spawn(move || {
-                while let Some(Ok(m)) = it.next() {
+            std::thread::spawn(move || zbus::block_on(async move {
+                while let Some(Ok(m)) = next_message(&mut it).await {
                     let h = m.header();
                     let member = h.member().map(|m| m.to_string()).unwrap_or_default();
                     match member.as_str() {
@@ -206,9 +233,9 @@ pub fn run(send: impl Fn(Vec<Item>) + Send + 'static) -> Result<Connection, Stri
                             };
                             if !gone.is_empty() {
                                 if watcher_iface {
-                                    if let Ok(i) = conn.object_server().interface::<_, Watcher>(WATCHER_PATH) {
+                                    if let Ok(i) = conn.object_server().interface::<_, Watcher>(WATCHER_PATH).await {
                                         for g in &gone {
-                                            let _ = zbus::block_on(Watcher::status_notifier_item_unregistered(i.signal_emitter(), g));
+                                            let _ = Watcher::status_notifier_item_unregistered(i.signal_emitter(), g).await;
                                         }
                                     }
                                 }
@@ -236,7 +263,7 @@ pub fn run(send: impl Fn(Vec<Item>) + Send + 'static) -> Result<Connection, Stri
                         _ => {}
                     }
                 }
-            });
+            }));
         }
     });
 
@@ -291,31 +318,31 @@ pub fn strip_mnemonic(l: &str) -> String {
 }
 
 /// Strip variant wrappers: encoders differ in how deep they nest them.
-fn plain<'a, 'v>(mut v: &'a Value<'v>) -> &'a Value<'v> {
-    while let Value::Value(inner) = v {
+fn plain<'a, 'v>(mut v: &'a Variant<'v>) -> &'a Variant<'v> {
+    while let Variant::Variant(inner) = v {
         v = inner;
     }
     v
 }
 
-fn prop<'a>(p: &'a HashMap<String, OwnedValue>, k: &str) -> Option<&'a Value<'static>> {
+fn prop<'a>(p: &'a HashMap<String, OwnedVariant>, k: &str) -> Option<&'a Variant<'static>> {
     p.get(k).map(|v| plain(v))
 }
 
 /// Walk a GetLayout node: (id, properties, children as variants).
-pub fn flatten(id: i32, p: &HashMap<String, OwnedValue>, children: &[OwnedValue], prefix: &str, out: &mut Vec<MenuEntry>) {
-    let visible = !matches!(prop(p, "visible"), Some(Value::Bool(false)));
-    let enabled = !matches!(prop(p, "enabled"), Some(Value::Bool(false)));
-    let sep = matches!(prop(p, "type"), Some(Value::Str(t)) if t.as_str() == "separator");
+pub fn flatten(id: i32, p: &HashMap<String, OwnedVariant>, children: &[OwnedVariant], prefix: &str, out: &mut Vec<MenuEntry>) {
+    let visible = !matches!(prop(p, "visible"), Some(Variant::Bool(false)));
+    let enabled = !matches!(prop(p, "enabled"), Some(Variant::Bool(false)));
+    let sep = matches!(prop(p, "type"), Some(Variant::Str(t)) if t.as_str() == "separator");
     if !visible || sep {
         return;
     }
     let label = match prop(p, "label") {
-        Some(Value::Str(s)) => strip_mnemonic(s.as_str()),
+        Some(Variant::Str(s)) => strip_mnemonic(s.as_str()),
         _ => String::new(),
     };
     let toggle = match (prop(p, "toggle-type"), prop(p, "toggle-state")) {
-        (Some(Value::Str(t)), Some(Value::I32(st))) if !t.is_empty() => {
+        (Some(Variant::Str(t)), Some(Variant::I32(st))) if !t.is_empty() => {
             if *st == 1 { "[x] " } else { "[ ] " }
         }
         _ => "",
@@ -329,21 +356,21 @@ pub fn flatten(id: i32, p: &HashMap<String, OwnedValue>, children: &[OwnedValue]
     }
     let next = if id == 0 { String::new() } else { here };
     for c in children {
-        if let Value::Structure(st) = plain(c) {
+        if let Variant::Structure(st) = plain(c) {
             let f = st.fields();
-            if let (Some(Value::I32(cid)), Some(Value::Dict(d)), Some(Value::Array(a))) = (f.first().map(plain), f.get(1).map(plain), f.get(2).map(plain)) {
-                let cp: HashMap<String, OwnedValue> = d
+            if let (Some(Variant::I32(cid)), Some(Variant::Dict(d)), Some(Variant::Array(a))) = (f.first().map(plain), f.get(1).map(plain), f.get(2).map(plain)) {
+                let cp: HashMap<String, OwnedVariant> = d
                     .iter()
                     .filter_map(|(k, v)| {
                         let k = match k {
-                            Value::Str(s) => s.to_string(),
+                            Variant::Str(s) => s.to_string(),
                             _ => return None,
                         };
-                        let v = OwnedValue::try_from(plain(v)).ok()?;
+                        let v = OwnedVariant::try_from(plain(v)).ok()?;
                         Some((k, v))
                     })
                     .collect();
-                let kids: Vec<OwnedValue> = a.iter().filter_map(|v| OwnedValue::try_from(v).ok()).collect();
+                let kids: Vec<OwnedVariant> = a.iter().filter_map(|v| OwnedVariant::try_from(v).ok()).collect();
                 flatten(*cid, &cp, &kids, &next, out);
             }
         }
@@ -377,11 +404,9 @@ fn pick(title: &str, entries: &[MenuEntry]) -> Option<usize> {
 }
 
 fn show_menu(conn: &Connection, bus: &str, menu_path: &str, title: &str) -> Result<(), String> {
-    let _ = conn.call_method(Some(bus), menu_path, Some(MENU), "AboutToShow", &(0i32,));
-    let reply = conn
-        .call_method(Some(bus), menu_path, Some(MENU), "GetLayout", &(0i32, -1i32, Vec::<String>::new()))
-        .map_err(|e| e.to_string())?;
-    let (_rev, (id, p, kids)): (u32, (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>)) =
+    let _ = call(conn, bus, menu_path, MENU, "AboutToShow", &(0i32,));
+    let reply = call(conn, bus, menu_path, MENU, "GetLayout", &(0i32, -1i32, Vec::<String>::new())).map_err(|e| e.to_string())?;
+    let (_rev, (id, p, kids)): (u32, (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>)) =
         reply.body().deserialize().map_err(|e| e.to_string())?;
     let mut entries = Vec::new();
     flatten(id, &p, &kids, "", &mut entries);
@@ -391,8 +416,7 @@ fn show_menu(conn: &Connection, bus: &str, menu_path: &str, title: &str) -> Resu
     if let Some(i) = pick(title, &entries) {
         if let Some(e) = entries.get(i) {
             let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
-            conn.call_method(Some(bus), menu_path, Some(MENU), "Event", &(e.id, "clicked", Value::from(0i32), ts))
-                .map_err(|e| e.to_string())?;
+            call(conn, bus, menu_path, MENU, "Event", &(e.id, "clicked", Variant::from(0i32), ts)).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -406,12 +430,12 @@ pub fn click(conn: &Connection, key: &str, how: Click) {
         let (bus, path) = split(&key);
         let p = props(&conn, &bus, &path).unwrap_or_default();
         let menu = match p.get("Menu").map(|v| &**v) {
-            Some(Value::ObjectPath(o)) => Some(o.to_string()),
+            Some(Variant::ObjectPath(o)) => Some(o.to_string()),
             _ => None,
         };
-        let is_menu = matches!(p.get("ItemIsMenu").map(|v| &**v), Some(Value::Bool(true)));
+        let is_menu = matches!(p.get("ItemIsMenu").map(|v| &**v), Some(Variant::Bool(true)));
         let title = label(&s(&p, "Title"), &s(&p, "Id"));
-        let call = |m: &str| conn.call_method(Some(bus.as_str()), path.as_str(), Some(ITEM), m, &(0i32, 0i32)).is_ok();
+        let call = |m: &str| call(&conn, &bus, &path, ITEM, m, &(0i32, 0i32)).is_ok();
         let r = match how {
             Click::Activate if !is_menu => {
                 if call("Activate") {
@@ -444,7 +468,7 @@ pub fn click(conn: &Connection, key: &str, how: Click) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::zvariant::Structure;
+    use zbus::Structure;
 
     #[test]
     fn entries_split_into_bus_and_path() {
@@ -466,24 +490,24 @@ mod tests {
         assert_eq!(strip_mnemonic("snake__case"), "snake_case");
     }
 
-    fn node(id: i32, props: &[(&str, Value<'static>)], kids: Vec<OwnedValue>) -> OwnedValue {
+    fn node(id: i32, props: &[(&str, Variant<'static>)], kids: Vec<OwnedVariant>) -> OwnedVariant {
         // As on the wire: a{sv}, each value wrapped once as a variant.
-        let d: HashMap<String, Value<'static>> = props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
-        let kids: Vec<Value<'static>> = kids.into_iter().map(Value::from).collect();
+        let d: HashMap<String, Variant<'static>> = props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        let kids: Vec<Variant<'static>> = kids.into_iter().map(Variant::from).collect();
         let st = Structure::from((id, d, kids));
-        OwnedValue::try_from(Value::Structure(st)).unwrap()
+        OwnedVariant::try_from(Variant::Structure(st)).unwrap()
     }
 
     #[test]
     fn menus_flatten_with_submenus_toggles_and_skips() {
         let kids = vec![
-            node(1, &[("label", Value::from("_Show"))], vec![]),
-            node(2, &[("type", Value::from("separator"))], vec![]),
-            node(3, &[("label", Value::from("Hidden")), ("visible", Value::from(false))], vec![]),
-            node(4, &[("label", Value::from("Off")), ("enabled", Value::from(false))], vec![]),
-            node(5, &[("label", Value::from("Mute")), ("toggle-type", Value::from("checkmark")), ("toggle-state", Value::from(1i32))], vec![]),
-            node(6, &[("label", Value::from("Status")), ("children-display", Value::from("submenu"))], vec![
-                node(7, &[("label", Value::from("Online"))], vec![]),
+            node(1, &[("label", Variant::from("_Show"))], vec![]),
+            node(2, &[("type", Variant::from("separator"))], vec![]),
+            node(3, &[("label", Variant::from("Hidden")), ("visible", Variant::from(false))], vec![]),
+            node(4, &[("label", Variant::from("Off")), ("enabled", Variant::from(false))], vec![]),
+            node(5, &[("label", Variant::from("Mute")), ("toggle-type", Variant::from("checkmark")), ("toggle-state", Variant::from(1i32))], vec![]),
+            node(6, &[("label", Variant::from("Status")), ("children-display", Variant::from("submenu"))], vec![
+                node(7, &[("label", Variant::from("Online"))], vec![]),
             ]),
         ];
         let mut out = Vec::new();

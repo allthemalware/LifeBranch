@@ -17,8 +17,7 @@ use crate::shapes::Fonts;
 
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState},
-    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
-    delegate_registry, delegate_seat, delegate_shm,
+    delegate_registry,
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{EventLoop, LoopHandle},
@@ -580,15 +579,8 @@ impl Dispatch<WpViewporter, ()> for App {
 impl Dispatch<WpViewport, ()> for App {
     fn event(_: &mut Self, _: &WpViewport, _: <WpViewport as smithay_client_toolkit::reexports::client::Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
-
-delegate_compositor!(App);
-delegate_output!(App);
-delegate_shm!(App);
-delegate_seat!(App);
-delegate_keyboard!(App);
-delegate_pointer!(App);
-delegate_layer!(App);
 delegate_registry!(App);
+smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {

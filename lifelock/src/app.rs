@@ -16,7 +16,7 @@ use crate::scene::Scene;
 use crate::secure_buf::SecureBuf;
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
@@ -404,7 +404,7 @@ impl App {
                     caps_px,
                 );
                 let surface = self.outputs[idx].surface.wl_surface();
-                surface.frame(&self.qh, surface.clone());
+                surface.frame(&self.qh, FrameCallbackData(surface.clone()));
                 buffer.attach_to(surface).expect("attach");
                 // Without damage the compositor never repaints the output —
                 // the monitor freezes on the first frame while screencopy
@@ -843,14 +843,8 @@ impl ProvidesRegistryState for App {
     }
     registry_handlers![OutputState, SeatState];
 }
-
-smithay_client_toolkit::delegate_compositor!(App);
-smithay_client_toolkit::delegate_output!(App);
-smithay_client_toolkit::delegate_seat!(App);
-smithay_client_toolkit::delegate_keyboard!(App);
-smithay_client_toolkit::delegate_shm!(App);
-smithay_client_toolkit::delegate_session_lock!(App);
 smithay_client_toolkit::delegate_registry!(App);
+smithay_client_toolkit::delegate_dispatch2!(App);
 
 #[cfg(test)]
 mod tests {

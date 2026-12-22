@@ -19,7 +19,7 @@ use preview::Previews;
 use render::Atlas;
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     output::{OutputHandler, OutputState},
     reexports::calloop::{
         timer::{TimeoutAction, Timer},
@@ -629,7 +629,7 @@ impl Gui {
     }
 
     fn redraw(&mut self) {
-        self.window.wl_surface().frame(&self.qh, self.window.wl_surface().clone());
+        self.window.wl_surface().frame(&self.qh, FrameCallbackData(self.window.wl_surface().clone()));
         self.draw();
         self.ensure_timer();
     }
@@ -645,7 +645,7 @@ impl Gui {
         let _ = self.loop_handle.insert_source(Timer::from_duration(TICK), |_, _, gui: &mut Gui| {
             gui.m.tick(std::time::Instant::now());
             if gui.m.pending.is_some() {
-                gui.window.wl_surface().frame(&gui.qh, gui.window.wl_surface().clone());
+                gui.window.wl_surface().frame(&gui.qh, FrameCallbackData(gui.window.wl_surface().clone()));
                 gui.draw();
                 TimeoutAction::ToDuration(TICK)
             } else {
@@ -1060,14 +1060,6 @@ impl ProvidesRegistryState for Gui {
     }
     registry_handlers![OutputState, SeatState];
 }
-
-smithay_client_toolkit::delegate_compositor!(Gui);
-smithay_client_toolkit::delegate_output!(Gui);
-smithay_client_toolkit::delegate_shm!(Gui);
-smithay_client_toolkit::delegate_seat!(Gui);
-smithay_client_toolkit::delegate_keyboard!(Gui);
-smithay_client_toolkit::delegate_pointer!(Gui);
-
 #[cfg(test)]
 mod dropdown_tests {
     use super::*;
@@ -1099,6 +1091,5 @@ mod dropdown_tests {
         assert!(rect.1 + rect.3 < 360);
     }
 }
-smithay_client_toolkit::delegate_xdg_shell!(Gui);
-smithay_client_toolkit::delegate_xdg_window!(Gui);
 smithay_client_toolkit::delegate_registry!(Gui);
+smithay_client_toolkit::delegate_dispatch2!(Gui);

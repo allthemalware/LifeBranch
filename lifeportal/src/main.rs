@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use zbus::object_server::ObjectServer;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 const NAME: &str = "org.freedesktop.impl.portal.desktop.lifebranch";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -89,17 +89,17 @@ fn pick(req: &chooser::Req, pid: &Arc<Mutex<Option<u32>>>) -> Result<Option<Vec<
 struct FileChooser;
 
 impl FileChooser {
-    async fn run(server: &ObjectServer, handle: OwnedObjectPath, req: chooser::Req) -> (u32, HashMap<String, OwnedValue>) {
+    async fn run(server: &ObjectServer, handle: OwnedObjectPath, req: chooser::Req) -> (u32, HashMap<String, OwnedVariant>) {
         let pid: Arc<Mutex<Option<u32>>> = Arc::default();
         let _ = server.at(&handle, Request { pid: pid.clone() }).await;
         let r = req.clone();
         let result = blocking::unblock(move || pick(&r, &pid)).await;
         let _ = server.remove::<Request, _>(&handle).await;
-        let mut res: HashMap<String, OwnedValue> = HashMap::new();
+        let mut res: HashMap<String, OwnedVariant> = HashMap::new();
         let code = match result {
             Ok(Some(paths)) if !paths.is_empty() => {
                 let uris = chooser::uris(&req, &paths);
-                if let Ok(v) = OwnedValue::try_from(Value::from(uris)) {
+                if let Ok(v) = OwnedVariant::try_from(Variant::from(uris)) {
                     res.insert("uris".into(), v);
                 }
                 OK
@@ -123,9 +123,9 @@ impl FileChooser {
         _app_id: String,
         _parent_window: String,
         title: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(object_server)] server: &ObjectServer,
-    ) -> (u32, HashMap<String, OwnedValue>) {
+    ) -> (u32, HashMap<String, OwnedVariant>) {
         FileChooser::run(server, handle, chooser::request(Kind::Open, &title, &options)).await
     }
 
@@ -136,9 +136,9 @@ impl FileChooser {
         _app_id: String,
         _parent_window: String,
         title: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(object_server)] server: &ObjectServer,
-    ) -> (u32, HashMap<String, OwnedValue>) {
+    ) -> (u32, HashMap<String, OwnedVariant>) {
         FileChooser::run(server, handle, chooser::request(Kind::Save, &title, &options)).await
     }
 
@@ -149,9 +149,9 @@ impl FileChooser {
         _app_id: String,
         _parent_window: String,
         title: String,
-        options: HashMap<String, OwnedValue>,
+        options: HashMap<String, OwnedVariant>,
         #[zbus(object_server)] server: &ObjectServer,
-    ) -> (u32, HashMap<String, OwnedValue>) {
+    ) -> (u32, HashMap<String, OwnedVariant>) {
         let names = chooser::file_names(&options);
         FileChooser::run(server, handle, chooser::request(Kind::SaveFiles(names), &title, &options)).await
     }
@@ -167,17 +167,14 @@ fn main() {
         println!("lifeportal — xdg-desktop-portal FileChooser backend (lifefiles as the dialog)\nStarted by D-Bus activation; takes no flags.");
         return;
     }
-    let conn = zbus::blocking::connection::Builder::session()
-        .and_then(|b| b.name(NAME))
-        .and_then(|b| b.serve_at(PATH, FileChooser))
-        .and_then(|b| b.build());
-    match conn {
-        Ok(_c) => loop {
-            std::thread::park();
-        },
-        Err(e) => {
-            eprintln!("lifeportal: {e}");
-            std::process::exit(1);
-        }
+    // The main thread has nothing else to do, so it stays in block_on and
+    // runs the connection itself for as long as the process lives.
+    let r: zbus::Result<()> = zbus::block_on(async {
+        let _conn = zbus::connection::Builder::session().name(NAME).serve_at(PATH, FileChooser).build().await?;
+        std::future::pending().await
+    });
+    if let Err(e) = r {
+        eprintln!("lifeportal: {e}");
+        std::process::exit(1);
     }
 }

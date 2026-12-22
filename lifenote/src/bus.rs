@@ -3,33 +3,32 @@
 // notify-send/libnotify client talks to) plus rs.lifenote.Control (what
 // `lifenote ctl` talks to), both served at /org/freedesktop/Notifications.
 //
-// Threading model: the main thread stays a pure calloop loop (app.rs);
-// zbus's blocking connection runs its own internal executor thread and
-// dispatches method calls there. Everything crossing to the main loop goes
-// through the calloop channel as an AppEvent; the only traffic back is
-// emit_closed(), and Connection is Arc-cheap and thread-safe.
+// Threading model: the main thread stays a pure calloop loop (app.rs). The
+// connection is built inside zbus::block_on, and once that returns zbus runs
+// it on its runtime's helper thread, which is where method calls are
+// dispatched. Everything crossing to the main loop goes through the calloop
+// channel as an AppEvent; the only traffic back is emit_closed(), and
+// Connection is Arc-cheap and thread-safe.
 
 use crate::state::{ping_waybar, AppEvent, History, HistoryEntry, NoteData, Urgency};
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const NAME: &str = "org.freedesktop.Notifications";
 
 pub struct Bus {
-    conn: zbus::blocking::Connection,
+    conn: zbus::Connection,
 }
 
 impl Bus {
     /// NotificationClosed signal — the spec requires one per close, with
     /// reason 1 (expired), 2 (dismissed by user), or 3 (CloseNotification).
     pub fn emit_closed(&self, id: u32, reason: u32) {
-        let r = self
-            .conn
-            .emit_signal(None::<&str>, PATH, NAME, "NotificationClosed", &(id, reason));
+        let r = zbus::block_on(self.conn.emit_signal(None::<&str>, PATH, NAME, "NotificationClosed", &(id, reason)));
         if let Err(e) = r {
             eprintln!("lifenote: NotificationClosed signal failed: {e}");
         }
@@ -52,7 +51,7 @@ impl Notifications {
         summary: &str,
         body: &str,
         _actions: Vec<String>, // not advertised in capabilities
-        hints: HashMap<String, Value<'_>>,
+        hints: HashMap<String, Variant<'_>>,
         expire_timeout: i32,
     ) -> u32 {
         // Only honour replaces_id for an id this daemon has handed out. A
@@ -65,7 +64,7 @@ impl Notifications {
             self.next_id.fetch_add(1, Ordering::Relaxed)
         };
         let urgency = match hints.get("urgency") {
-            Some(Value::U8(b)) => Urgency::from_hint(*b),
+            Some(Variant::U8(b)) => Urgency::from_hint(*b),
             _ => Urgency::Normal,
         };
         let note = NoteData {
@@ -182,15 +181,9 @@ pub fn start(tx: Sender<AppEvent>, dnd: Arc<AtomicBool>, history: History) -> Re
     let notifications = Notifications { tx: tx.clone(), next_id: AtomicU32::new(1) };
     let control = Control { tx, dnd, history };
 
-    let conn = zbus::blocking::connection::Builder::session()
-        .map_err(|e| format!("cannot connect to the session bus: {e}"))?
-        .serve_at(PATH, notifications)
-        .map_err(|e| format!("object server: {e}"))?
-        .serve_at(PATH, control)
-        .map_err(|e| format!("object server: {e}"))?
-        .name(NAME)
-        .map_err(|e| format!("bus name: {e}"))?
-        .build()
+    // The builder keeps the first error for build(): connecting, serving and
+    // naming all fail there.
+    let conn = zbus::block_on(zbus::connection::Builder::session().serve_at(PATH, notifications).serve_at(PATH, control).name(NAME).build())
         .map_err(|e| match e {
             zbus::Error::NameTaken => {
                 format!("{NAME} is taken — is mako (or another daemon) still running?")

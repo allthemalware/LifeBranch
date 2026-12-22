@@ -7,14 +7,15 @@ license = "GPL-3.0-or-later"
 authors = ["Whyte Erminae"]
 
 [dependencies]
-# Pinned: app.rs is written against the vendored 0.20.0 source (wlr_layer,
+# Pinned: app.rs is written against the vendored 0.21.1 source (wlr_layer,
 # seat/pointer). Keep in lockstep with ../lifelock and ../lifegreet.
-smithay-client-toolkit = "=0.20.0"
+smithay-client-toolkit = "=0.21.1"
 libc = "0.2"
 lifefont = { path = "../lifefont" }  # lazy glyphs; see lifefont/Cargo.toml
 # The one deps-ethos divergence in the life* family: hand-rolling the DBus
-# wire protocol is a project in itself. Blocking API only, on its own thread.
-zbus = "5"
+# wire protocol is a project in itself. Built in zbus::block_on; zbus serves
+# it on its own helper thread after that.
+zbus = "6"
 
 [profile.release]
 lto = true

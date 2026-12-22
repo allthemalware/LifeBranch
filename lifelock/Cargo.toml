@@ -7,9 +7,9 @@ license = "GPL-3.0-or-later"
 authors = ["Whyte Erminae"]
 
 [dependencies]
-# Pinned: app.rs is written against the vendored 0.20.0 source (session_lock,
+# Pinned: app.rs is written against the vendored 0.21.1 source (session_lock,
 # seat/keyboard repeat semantics). Bump deliberately, re-verifying both.
-smithay-client-toolkit = "=0.20.0"
+smithay-client-toolkit = "=0.21.1"
 libc = "0.2"
 zeroize = "1"
 lifefont = { path = "../lifefont" }  # lazy glyphs; see lifefont/Cargo.toml

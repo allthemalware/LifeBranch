@@ -298,9 +298,5 @@ impl ProvidesRegistryState for Ui {
     }
     registry_handlers![OutputState];
 }
-
-smithay_client_toolkit::delegate_compositor!(Ui);
-smithay_client_toolkit::delegate_output!(Ui);
-smithay_client_toolkit::delegate_shm!(Ui);
-smithay_client_toolkit::delegate_layer!(Ui);
 smithay_client_toolkit::delegate_registry!(Ui);
+smithay_client_toolkit::delegate_dispatch2!(Ui);

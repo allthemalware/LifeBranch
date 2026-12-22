@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // `lifenote ctl …` — the makoctl stand-in. A client mode of the same binary
-// (lifelock's auth-child dispatch pattern): one blocking proxy call against
+// (lifelock's auth-child dispatch pattern): one proxy call against
 // the running daemon's rs.lifenote.Control interface, print, exit.
 
 const CTL_USAGE: &str = "usage: lifenote ctl CMD\n\
@@ -20,14 +20,14 @@ fn onoff(b: bool) -> &'static str {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let proxy = || -> Result<zbus::blocking::Proxy<'static>, zbus::Error> {
-        let conn = zbus::blocking::Connection::session()?;
-        zbus::blocking::Proxy::new(
-            &conn,
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            "rs.lifenote.Control",
-        )
+    // Each step is its own block_on on this thread: the connection's work runs
+    // inside those calls, and on zbus's helper thread in between.
+    let proxy = || -> Result<zbus::Proxy<'static>, zbus::Error> {
+        zbus::block_on(async {
+            let conn = zbus::Connection::session().await?;
+            zbus::Proxy::new(&conn, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "rs.lifenote.Control")
+                .await
+        })
     };
     let fail = |e: zbus::Error| -> i32 {
         eprintln!("lifenote ctl: {e} — is the lifenote daemon running?");
@@ -42,10 +42,10 @@ pub fn run(args: &[String]) -> i32 {
                 Err(e) => return fail(e),
             };
             let r: Result<bool, zbus::Error> = match *sub {
-                "toggle" => p.call("DndToggle", &()),
-                "on" => p.call("DndSet", &(true)),
-                "off" => p.call("DndSet", &(false)),
-                _ => p.call("DndGet", &()),
+                "toggle" => zbus::block_on(p.call("DndToggle", &())),
+                "on" => zbus::block_on(p.call("DndSet", &(true))),
+                "off" => zbus::block_on(p.call("DndSet", &(false))),
+                _ => zbus::block_on(p.call("DndGet", &())),
             };
             match r {
                 Ok(on) => {
@@ -56,21 +56,21 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
         ["dismiss-all"] => match proxy() {
-            Ok(p) => match p.call::<_, _, ()>("DismissAll", &()) {
+            Ok(p) => match zbus::block_on(p.call::<_, _, ()>("DismissAll", &())) {
                 Ok(()) => 0,
                 Err(e) => fail(e),
             },
             Err(e) => fail(e),
         },
         ["reload"] => match proxy() {
-            Ok(p) => match p.call::<_, _, ()>("Reload", &()) {
+            Ok(p) => match zbus::block_on(p.call::<_, _, ()>("Reload", &())) {
                 Ok(()) => 0,
                 Err(e) => fail(e),
             },
             Err(e) => fail(e),
         },
         ["history"] => match proxy() {
-            Ok(p) => match p.call::<_, _, Vec<(String, String, String)>>("History", &()) {
+            Ok(p) => match zbus::block_on(p.call::<_, _, Vec<(String, String, String)>>("History", &())) {
                 Ok(entries) => {
                     // One physical line per entry is guaranteed at storage:
                     // remember() runs text::one_line (markup + newlines).
@@ -88,7 +88,7 @@ pub fn run(args: &[String]) -> i32 {
             Err(e) => fail(e),
         },
         ["unseen"] => match proxy() {
-            Ok(p) => match p.call::<_, _, u32>("UnseenCount", &()) {
+            Ok(p) => match zbus::block_on(p.call::<_, _, u32>("UnseenCount", &())) {
                 Ok(n) => {
                     println!("{n}");
                     0

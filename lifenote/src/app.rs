@@ -654,11 +654,5 @@ impl ProvidesRegistryState for App {
     }
     registry_handlers![OutputState, SeatState];
 }
-
-smithay_client_toolkit::delegate_compositor!(App);
-smithay_client_toolkit::delegate_output!(App);
-smithay_client_toolkit::delegate_seat!(App);
-smithay_client_toolkit::delegate_pointer!(App);
-smithay_client_toolkit::delegate_shm!(App);
-smithay_client_toolkit::delegate_layer!(App);
 smithay_client_toolkit::delegate_registry!(App);
+smithay_client_toolkit::delegate_dispatch2!(App);

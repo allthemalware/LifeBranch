@@ -9,7 +9,7 @@ authors = ["Whyte Erminae"]
 [dependencies]
 # Same ratatui as lifeconf's TUI; it re-exports crossterm so there is one
 # version to track.
-ratatui = "0.29"
+ratatui = "0.30"
 # localtime_r for trash DeletionDate, nothing else.
 libc = "0.2"
 

@@ -27,7 +27,7 @@ use crate::gpu::{AtlasTex, GridTex, Gpu, Target};
 use crate::{QUIT, RESEED};
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     output::{OutputHandler, OutputState},
     reexports::{
         calloop::{
@@ -295,7 +295,7 @@ impl App {
         }
         gpu.draw(&c.target, &c.grid, &c.tex, &c.cells, (c.ox, c.oy), bg);
         let surface = wall.layer.wl_surface();
-        surface.frame(&self.qh, surface.clone());
+        surface.frame(&self.qh, FrameCallbackData(surface.clone()));
         if let Err(e) = gpu.present(&c.target) {
             eprintln!("lifewall: {e}");
             return;
@@ -393,8 +393,5 @@ impl ProvidesRegistryState for App {
     registry_handlers![OutputState];
 }
 
-smithay_client_toolkit::delegate_compositor!(App);
-smithay_client_toolkit::delegate_output!(App);
-smithay_client_toolkit::delegate_layer!(App);
 smithay_client_toolkit::delegate_registry!(App);
-
+smithay_client_toolkit::delegate_dispatch2!(App);

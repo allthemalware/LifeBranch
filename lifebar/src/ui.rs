@@ -151,7 +151,7 @@ struct Ui {
     inhibitor: Option<ZwpIdleInhibitorV1>,
     qh: QueueHandle<Ui>,
     tx: Sender<Msg>,
-    tray_conn: Option<zbus::blocking::Connection>,
+    tray_conn: Option<zbus::Connection>,
 
     cfg: Config,
     atlases: HashMap<i32, Atlas>,
@@ -852,15 +852,8 @@ impl Dispatch<ZwpIdleInhibitManagerV1, ()> for Ui {
 impl Dispatch<ZwpIdleInhibitorV1, ()> for Ui {
     fn event(_: &mut Self, _: &ZwpIdleInhibitorV1, _: <ZwpIdleInhibitorV1 as Proxy>::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
-
-smithay_client_toolkit::delegate_compositor!(Ui);
-smithay_client_toolkit::delegate_output!(Ui);
-smithay_client_toolkit::delegate_shm!(Ui);
-smithay_client_toolkit::delegate_seat!(Ui);
-smithay_client_toolkit::delegate_pointer!(Ui);
-smithay_client_toolkit::delegate_keyboard!(Ui);
-smithay_client_toolkit::delegate_layer!(Ui);
 smithay_client_toolkit::delegate_registry!(Ui);
+smithay_client_toolkit::delegate_dispatch2!(Ui);
 
 #[cfg(test)]
 mod tests {
