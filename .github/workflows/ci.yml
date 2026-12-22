@@ -16,7 +16,7 @@ jobs:
     name: shell scripts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y shellcheck
@@ -69,7 +69,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             base-devel git niri rust clang pam wayland libxkbcommon pkgconf mesa libglvnd
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # config.kdl includes the machine's gitignored local.kdl, which the
       # installer makes from local.kdl.default — do the same here.
